@@ -100,6 +100,7 @@ pub fn Host(comptime P: type, comptime Api: type, comptime L: type) type {
         d: D = undefined,
         adapter: A = undefined,
         hooks: Hooks = undefined,
+        mk_cache: ?Api.mongrelkv.HydratedCache(*A.Snap) = null,
         store: Api.prompt_cache.Store = undefined,
         config: L.Config = undefined,
         clock: L.backend.WallClock = undefined,
@@ -381,11 +382,14 @@ pub fn Host(comptime P: type, comptime Api: type, comptime L: type) type {
                 .{ .drafter = .{ .kind = "DSpark-16", .name = o.drafter_name orelse o.drafter.? } }
             else if (has_draft and h.dflash != null) .{ .drafter = .{ .kind = "DFlash2", .name = o.drafter_name orelse o.drafter.? } } else .{};
             const prefill_step: u32 = @intCast(@import("prompt_rows.zig").rows(e));
-            h.host = Api.LaneHost.init(a, io, &h.core, .{ .name = "qwen4", .readouts = decisions, .text_generation = decisions == null, .lanes = @intCast(e.o.streams), .context_window = @intCast(e.o.capacity), .context_fitted = e.o.capacity != cap, .structures = true, .penalties = @hasDecl(D, "penalize"), .prefill_step = prefill_step, .vision = vision_offer, .prompt_cache = cache > 0, .warm_turns = cache > 0, .plain_only = !o.drafts, .draft_sources = draft_sources, .prompt_cache_capacity = .{ .budget_bytes = cache, .minimum_state_bytes = try A.Snap.charge(&state) }, .policy = policyOf(&c, e), .decode_gap_ms = o.decode_gap_ms, .stream_capacity = capacityOf(&c, e) });
+            const MkWire = @import("mongrelkv.zig").HostWire(Self, E, A, Api, Hooks);
+            const mk_supported = MkWire.supported(h, e, &c, decisions != null);
+            h.host = Api.LaneHost.init(a, io, &h.core, .{ .name = "qwen4", .readouts = decisions, .text_generation = decisions == null, .lanes = @intCast(e.o.streams), .context_window = @intCast(e.o.capacity), .context_fitted = e.o.capacity != cap, .structures = true, .penalties = @hasDecl(D, "penalize"), .prefill_step = prefill_step, .vision = vision_offer, .prompt_cache = cache > 0, .warm_turns = cache > 0, .plain_only = !o.drafts, .draft_sources = draft_sources, .prompt_cache_capacity = .{ .budget_bytes = cache, .minimum_state_bytes = try A.Snap.charge(&state) }, .policy = policyOf(&c, e), .decode_gap_ms = o.decode_gap_ms, .stream_capacity = capacityOf(&c, e), .mongrel_kv_arch = if (mk_supported) .qwen4 else .none });
             h.host.health = .{ .ctx = h, .read = healthy };
             h.host.explain = .{ .ctx = h, .text = explain };
             h.host.cache = if (cache > 0) &h.store else null;
             h.host.keep_reply = cache > 0;
+            if (mk_supported) MkWire.attach(h, a);
             if (comptime E.Gpu.kind == .metal and @hasField(Api.LaneHost, "idle_reclaim"))
                 h.host.idle_reclaim = .{ .ctx = h, .reclaim = reclaimIdle };
             try h.host.start();
@@ -482,6 +486,7 @@ pub fn Host(comptime P: type, comptime Api: type, comptime L: type) type {
                 h.wrap.deinit();
                 h.wrap_ready = false;
             }
+            @import("mongrelkv.zig").HostWire(Self, E, A, Api, Hooks).deinit(h);
             if (h.store_ready) {
                 h.store.deinit();
                 h.store_ready = false;

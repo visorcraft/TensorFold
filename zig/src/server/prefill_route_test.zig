@@ -464,3 +464,30 @@ test "prefill route: forces foreground submission for title/background prompts a
     const err_obj = (try json.parse(a, r_cancel.body)).ok.get("error").?;
     try t.expectEqualStrings("prefill_not_retained", err_obj.strField("code").?);
 }
+
+test "prefill route: mongrelkv: rejects non-null mongrel_kv with HTTP 400 before engine admission and allows null" {
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var eng: FakeEngine = .{};
+    const srv = try makeServer(&eng, false);
+    defer srv.deinit();
+
+    const bad_chat = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"mongrel_kv\":{\"page_path\":\"a.mkkv\"}}";
+    const r_bad = try send(srv, a, "/v1/prefill", bad_chat, null, null);
+    try t.expectEqual(@as(u16, 400), r_bad.status);
+    try t.expectEqual(@as(usize, 0), eng.count);
+    const err_obj = (try json.parse(a, r_bad.body)).ok.get("error").?;
+    try t.expectEqualStrings("invalid_request_error", err_obj.strField("code").?);
+    try t.expect(std.mem.indexOf(u8, err_obj.strField("message").?, "mongrel_kv") != null);
+
+    const bad_prompt = "{\"model\":\"m\",\"prompt\":\"hi\",\"mongrel_kv\":{}}";
+    const r_bad_p = try send(srv, a, "/v1/prefill", bad_prompt, null, null);
+    try t.expectEqual(@as(u16, 400), r_bad_p.status);
+    try t.expectEqual(@as(usize, 0), eng.count);
+
+    const ok_null = "{\"model\":\"m\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"mongrel_kv\":null}";
+    const r_ok = try send(srv, a, "/v1/prefill", ok_null, null, null);
+    try t.expectEqual(@as(u16, 200), r_ok.status);
+    try t.expectEqual(@as(usize, 1), eng.count);
+}

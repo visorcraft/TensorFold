@@ -83,6 +83,9 @@ pub fn post(srv: *Server, conn: *Conn, a: Allocator) void {
     if (validateZeroMax(body, "max_tokens") orelse validateZeroMax(body, "max_completion_tokens")) |msg| {
         return sendCoded(conn, a, 400, "invalid_request_error", "invalid_request_error", msg);
     }
+    if (body.get("mongrel_kv")) |mk_v| if (mk_v != .null) {
+        return sendCoded(conn, a, 400, "invalid_request_error", "invalid_request_error", "POST /v1/prefill is not supported with mongrel_kv");
+    };
     fields.singleChoice(&cx, body) catch return sendCx(conn, a, &cx, "n");
 
     const has_messages = if (body.get("messages")) |m| m != .null else false;
